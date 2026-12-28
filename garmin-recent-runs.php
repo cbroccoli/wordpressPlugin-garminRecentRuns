@@ -1,0 +1,155 @@
+<?php
+/**
+ * Plugin Name: Garmin Recent Runs
+ * Description: Displays your last 5 runs from the Garmin Connect Personal API via the [garmin_runs] shortcode.
+ * Version: 1.0
+ * Author: Chris Broccoli (with Google AI's help)
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+// 1. Add a settings page under Settings > Garmin Runs
+add_action( 'admin_menu', function() {
+    add_options_page( 'Garmin Runs Settings', 'Garmin Runs', 'manage_options', 'garmin-runs', 'grr_settings_page' );
+});
+
+add_action( 'admin_init', function() {
+    register_setting( 'grr_settings_group', 'grr_personal_api_key', 'sanitize_text_field' );
+});
+
+function grr_settings_page() {
+    ?>
+    <div class="wrap">
+        <h1>Garmin Personal API Settings</h1>
+        <form method="post" action="options.php">
+            <?php settings_fields( 'grr_settings_group' ); ?>
+            <table class="form-table">
+                <tr>
+                    <th scope="row">Personal API Key</th>
+                    <td>
+                        <input type="password" name="grr_personal_api_key" value="<?php echo esc_attr( get_option( 'grr_personal_api_key' ) ); ?>" class="regular-text" />
+                        <p class="description">Paste your Garmin Connect Personal API key. Keys expire based on your Garmin settings (up to 1 year).</p>
+                    </td>
+                </tr>
+            </table>
+            <?php submit_button(); ?>
+        </form>
+    </div>
+    <?php
+}
+
+// 2. Exchange the Personal API Key for a 24-hour Bearer Token (cached for 20 hours)
+function grr_get_access_token() {
+    $cached_token = get_transient( 'grr_garmin_bearer_token' );
+    if ( $cached_token ) {
+        return $cached_token;
+    }
+
+    $api_key = get_option( 'grr_personal_api_key' );
+    if ( empty( $api_key ) ) {
+        return new WP_Error( 'missing_key', 'Garmin Personal API key is not configured.' );
+    }
+
+    $response = wp_remote_post( 'https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token', [
+        'headers' => [
+            'Authorization' => 'ApiKey ' . $api_key,
+        ],
+        'timeout' => 15,
+    ]);
+
+    if ( is_wp_error( $response ) ) {
+        return $response;
+    }
+
+    $code = wp_remote_retrieve_response_code( $response );
+    $body = trim( wp_remote_retrieve_body( $response ) );
+
+    if ( $code !== 200 || empty( $body ) ) {
+        return new WP_Error( 'token_error', 'Failed to retrieve Garmin access token. Check if your API key is valid or expired.' );
+    }
+
+    // Tokens last 24 hours; cache for 20 hours to refresh safely before expiry
+    set_transient( 'grr_garmin_bearer_token', $body, 20 * HOUR_IN_SECONDS );
+    return $body;
+}
+
+// 3. Fetch and filter the last 5 runs (cached for 30 minutes)
+function grr_fetch_last_five_runs() {
+    $cached_runs = get_transient( 'grr_last_five_runs' );
+    if ( false !== $cached_runs ) {
+        return $cached_runs;
+    }
+
+    $token = grr_get_access_token();
+    if ( is_wp_error( $token ) ) {
+        return $token;
+    }
+
+    // Fetch last 25 activities so we still get 5 runs even if you logged other sports
+    $url = 'https://garmin.com';
+    $response = wp_remote_get( $url, [
+        'headers' => [
+            'Authorization' => 'Bearer ' . $token,
+        ],
+        'timeout' => 15,
+    ]);
+
+    if ( is_wp_error( $response ) ) {
+        return $response;
+    }
+
+    $activities = json_decode( wp_remote_retrieve_body( $response ), true );
+    if ( ! is_array( $activities ) ) {
+        return new WP_Error( 'parse_error', 'Invalid response from Garmin Activity API.' );
+    }
+
+    $runs = [];
+    foreach ( $activities as $activity ) {
+        $type_key = $activity['activityType']['typeKey'] ?? '';
+        // Match running activity types (e.g., running, trail_running, treadmill_running)
+        if ( strpos( $type_key, 'running' ) !== false ) {
+            $runs[] = $activity;
+        }
+        if ( count( $runs ) >= 5 ) {
+            break;
+        }
+    }
+
+    // Cache results for 30 minutes to avoid unnecessary API calls
+    set_transient( 'grr_last_five_runs', $runs, 30 * MINUTE_IN_SECONDS );
+    return $runs;
+}
+
+// 4. Register the [garmin_runs] shortcode
+add_shortcode( 'garmin_runs', function() {
+    $runs = grr_fetch_last_five_runs();
+
+    if ( is_wp_error( $runs ) ) {
+        return '<p><em>Garmin Error: ' . esc_html( $runs->get_error_message() ) . '</em></p>';
+    }
+
+    if ( empty( $runs ) ) {
+        return '<p>No recent runs found.</p>';
+    }
+
+    ob_start();
+    echo '<ul class="garmin-recent-runs">';
+    foreach ( $runs as $run ) {
+        $name        = esc_html( $run['activityName'] ?? 'Run' );
+        $date        = esc_html( date_i18n( get_option( 'date_format' ), strtotime( $run['startTimeLocal'] ?? 'now' ) ) );
+        $distance_km = number_format( ( $run['distance'] ?? 0 ) / 1000, 2 );
+        $duration_m  = round( ( $run['duration'] ?? 0 ) / 60 );
+
+        printf(
+            '<li><strong>%s</strong> (%s) &mdash; %s km in %d min</li>',
+            $name,
+            $date,
+            $distance_km,
+            $duration_m
+        );
+    }
+    echo '</ul>';
+    return ob_get_clean();
+});
