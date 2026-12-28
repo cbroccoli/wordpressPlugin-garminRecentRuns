@@ -150,7 +150,6 @@ function grr_format_pace( $speed_mps ) {
     $minutes        = floor( $seconds_per_km / 60 );
     $seconds        = round( fmod( $seconds_per_km, 60 ) );
 
-    // Handle edge case where seconds round up to 60 (e.g., 4:60 -> 5:00)
     if ( $seconds === 60.0 ) {
         $minutes++;
         $seconds = 0;
@@ -159,7 +158,86 @@ function grr_format_pace( $speed_mps ) {
     return sprintf( '%d:%02d /km', $minutes, $seconds );
 }
 
-// 4. Register the [garmin_runs] shortcode
+// Helper: Format duration in seconds to H:MM:SS or MM:SS
+function grr_format_duration( $seconds ) {
+    $seconds = (int) round( $seconds );
+    $hours   = floor( $seconds / 3600 );
+    $minutes = floor( ( $seconds % 3600 ) / 60 );
+    $secs    = $seconds % 60;
+
+    if ( $hours > 0 ) {
+        return sprintf( '%d:%02d:%02d', $hours, $minutes, $secs );
+    }
+    return sprintf( '%d:%02d', $minutes, $secs );
+}
+
+// 4. Register Frontend Card CSS Styles
+add_action( 'wp_enqueue_scripts', function() {
+    wp_register_style( 'grr-styles', false );
+    wp_enqueue_style( 'grr-styles' );
+
+    $css = '
+        .grr-cards-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(182px, 210px));
+            gap: 1rem;
+            margin: 1.5rem 0;
+        }
+        .grr-card {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-top: 4px solid #007cc3;
+            border-radius: 8px;
+            padding: 1.25rem;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .grr-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.08);
+        }
+        .grr-card-header {
+            margin-bottom: 1rem;
+            padding-bottom: 0.75rem;
+            border-bottom: 1px solid #f1f5f9;
+        }
+        .grr-card-title {
+            margin: 0 0 0.25rem 0;
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: #0f172a;
+        }
+        .grr-card-date {
+            font-size: 0.85rem;
+            color: #64748b;
+        }
+        .grr-metrics-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 0.85rem;
+        }
+        .grr-metric-item {
+            display: flex;
+            flex-direction: column;
+        }
+        .grr-metric-label {
+            font-size: 0.72rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #64748b;
+            margin-bottom: 0.15rem;
+        }
+        .grr-metric-value {
+            font-size: 0.98rem;
+            font-weight: 600;
+            color: #1e293b;
+        }
+    ';
+
+    wp_add_inline_style( 'grr-styles', $css );
+});
+
+// 5. Register the [garmin_runs] shortcode
 add_shortcode( 'garmin_runs', function() {
     $runs = grr_fetch_last_five_runs();
 
@@ -171,28 +249,34 @@ add_shortcode( 'garmin_runs', function() {
         return '<p>No recent runs found.</p>';
     }
 
-    ob_start();
-    echo '<ul class="garmin-recent-runs">';
+    $output = '<div class="grr-cards-grid">';
+
     foreach ( $runs as $run ) {
         $name        = esc_html( $run['activityName'] ?? 'Run' );
         $date        = esc_html( date_i18n( get_option( 'date_format' ), strtotime( $run['startTimeLocal'] ?? 'now' ) ) );
-        $distance_km = number_format( ( $run['distance'] ?? 0 ) / 1000, 2 );
-        $duration_m  = round( ( $run['duration'] ?? 0 ) / 60 );
+        $distance_km = esc_html( number_format( ( $run['distance'] ?? 0 ) / 1000, 2 ) . ' km' );
+        $duration    = esc_html( grr_format_duration( $run['duration'] ?? 0 ) );
         $pace        = esc_html( grr_format_pace( $run['averageSpeed'] ?? 0 ) );
-        $avg_hr      = ! empty( $run['averageHR'] ) ? round( $run['averageHR'] ) . ' bpm' : 'N/A';
-        $elevation   = isset( $run['elevationGain'] ) ? round( $run['elevationGain'] ) . ' m' : '0 m';
+        $avg_hr      = esc_html( ! empty( $run['averageHR'] ) ? round( $run['averageHR'] ) . ' bpm' : 'N/A' );
+        $elevation   = esc_html( isset( $run['elevationGain'] ) ? '+' . round( $run['elevationGain'] ) . ' m' : '0 m' );
 
-        printf(
-            '<li><strong>%s</strong> (%s)<br>Distance: %s km &bull; Time: %d min &bull; Pace: %s &bull; Avg HR: %s &bull; Elev Gain: +%s</li>',
-            $name,
-            $date,
-            $distance_km,
-            $duration_m,
-            $pace,
-            esc_html( $avg_hr ),
-            esc_html( $elevation )
-        );
+        $output .= '<div class="grr-card">';
+        $output .= '<div class="grr-card-header">';
+        $output .= '<h3 class="grr-card-title">' . $name . '</h3>';
+        $output .= '<span class="grr-card-date">' . $date . '</span>';
+        $output .= '</div>';
+
+        $output .= '<div class="grr-metrics-grid">';
+        $output .= '<div class="grr-metric-item"><span class="grr-metric-label">Distance</span><span class="grr-metric-value">' . $distance_km . '</span></div>';
+        $output .= '<div class="grr-metric-item"><span class="grr-metric-label">Avg Pace</span><span class="grr-metric-value">' . $pace . '</span></div>';
+        $output .= '<div class="grr-metric-item"><span class="grr-metric-label">Time</span><span class="grr-metric-value">' . $duration . '</span></div>';
+        $output .= '<div class="grr-metric-item"><span class="grr-metric-label">Avg HR</span><span class="grr-metric-value">' . $avg_hr . '</span></div>';
+        $output .= '<div class="grr-metric-item"><span class="grr-metric-label">Elev Gain</span><span class="grr-metric-value">' . $elevation . '</span></div>';
+        $output .= '</div>';
+        $output .= '</div>';
     }
-    echo '</ul>';
-    return ob_get_clean();
+
+    $output .= '</div>';
+
+    return $output;
 });
