@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Garmin Recent Runs
  * Description: Displays your last 5 runs from the Garmin Connect Personal API via the [garmin_runs] shortcode.
- * Version: 1.0
+ * Version: 1.2
  * Author: Chris Broccoli (with Google AI's help)
  */
 
@@ -20,6 +20,12 @@ add_action( 'admin_init', function() {
 });
 
 function grr_settings_page() {
+    // Handle manual cache clear if requested
+    if ( isset( $_POST['grr_clear_cache'] ) && check_admin_referer( 'grr_clear_cache_action' ) ) {
+        delete_transient( 'grr_garmin_bearer_token' );
+        delete_transient( 'grr_last_five_runs' );
+        echo '<div class="notice notice-success is-dismissible"><p>Garmin cache cleared.</p></div>';
+    }
     ?>
     <div class="wrap">
         <h1>Garmin Personal API Settings</h1>
@@ -30,11 +36,19 @@ function grr_settings_page() {
                     <th scope="row">Personal API Key</th>
                     <td>
                         <input type="password" name="grr_personal_api_key" value="<?php echo esc_attr( get_option( 'grr_personal_api_key' ) ); ?>" class="regular-text" />
-                        <p class="description">Paste your Garmin Connect Personal API key. Keys expire based on your Garmin settings (up to 1 year).</p>
+                        <p class="description">Paste your Garmin Connect Personal API key (starts with <code>GCDC_</code>).</p>
                     </td>
                 </tr>
             </table>
             <?php submit_button(); ?>
+        </form>
+
+        <hr />
+        <h2>Cache Management</h2>
+        <form method="post">
+            <?php wp_nonce_field( 'grr_clear_cache_action' ); ?>
+            <p>Runs are cached for 30 minutes and access tokens for 20 hours. Clear the cache to force a fresh fetch immediately.</p>
+            <input type="submit" name="grr_clear_cache" class="button button-secondary" value="Clear Garmin Cache" />
         </form>
     </div>
     <?php
@@ -47,7 +61,7 @@ function grr_get_access_token() {
         return $cached_token;
     }
 
-    $api_key = get_option( 'grr_personal_api_key' );
+    $api_key = trim( get_option( 'grr_personal_api_key' ) );
     if ( empty( $api_key ) ) {
         return new WP_Error( 'missing_key', 'Garmin Personal API key is not configured.' );
     }
@@ -67,7 +81,10 @@ function grr_get_access_token() {
     $body = trim( wp_remote_retrieve_body( $response ) );
 
     if ( $code !== 200 || empty( $body ) ) {
-        return new WP_Error( 'token_error', 'Failed to retrieve Garmin access token. Check if your API key is valid or expired.' );
+        return new WP_Error(
+            'token_error',
+            sprintf( 'Failed to retrieve Garmin access token (HTTP %d). Verify your API key is active and not expired.', $code )
+        );
     }
 
     // Tokens last 24 hours; cache for 20 hours to refresh safely before expiry
@@ -75,7 +92,7 @@ function grr_get_access_token() {
     return $body;
 }
 
-// 3. Fetch and filter the last 5 runs (cached for 30 minutes)
+// 3. Fetch the last 5 runs (cached for 30 minutes)
 function grr_fetch_last_five_runs() {
     $cached_runs = get_transient( 'grr_last_five_runs' );
     if ( false !== $cached_runs ) {
@@ -87,10 +104,16 @@ function grr_fetch_last_five_runs() {
         return $token;
     }
 
-    $url = 'https://garmin.com';
+    $url = add_query_arg( [
+        'start'        => 0,
+        'limit'        => 5,
+        'activityType' => 'running',
+    ], 'https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities' );
+
     $response = wp_remote_get( $url, [
         'headers' => [
             'Authorization' => 'Bearer ' . $token,
+            'Accept'        => 'application/json',
         ],
         'timeout' => 15,
     ]);
@@ -99,26 +122,23 @@ function grr_fetch_last_five_runs() {
         return $response;
     }
 
-    $activities = json_decode( wp_remote_retrieve_body( $response ), true );
+    $code     = wp_remote_retrieve_response_code( $response );
+    $raw_body = wp_remote_retrieve_body( $response );
+
+    if ( $code !== 200 ) {
+        return new WP_Error(
+            'api_http_error',
+            sprintf( 'Garmin Activity API returned HTTP %d: %s', $code, wp_strip_all_tags( substr( $raw_body, 0, 200 ) ) )
+        );
+    }
+
+    $activities = json_decode( $raw_body, true );
     if ( ! is_array( $activities ) ) {
-        return new WP_Error( 'parse_error', 'Invalid response from Garmin Activity API.' );
+        return new WP_Error( 'parse_error', 'Invalid JSON response from Garmin Activity API.' );
     }
 
-    $runs = [];
-    foreach ( $activities as $activity ) {
-        $type_key = $activity['activityType']['typeKey'] ?? '';
-        // Match running activity types (e.g., running, trail_running, treadmill_running)
-        if ( strpos( $type_key, 'running' ) !== false ) {
-            $runs[] = $activity;
-        }
-        if ( count( $runs ) >= 5 ) {
-            break;
-        }
-    }
-
-    // Cache results for 30 minutes to avoid unnecessary API calls
-    set_transient( 'grr_last_five_runs', $runs, 30 * MINUTE_IN_SECONDS );
-    return $runs;
+    set_transient( 'grr_last_five_runs', $activities, 30 * MINUTE_IN_SECONDS );
+    return $activities;
 }
 
 // Helper: Convert speed (meters/second) to formatted pace (mm:ss /km)
@@ -158,11 +178,9 @@ add_shortcode( 'garmin_runs', function() {
         $date        = esc_html( date_i18n( get_option( 'date_format' ), strtotime( $run['startTimeLocal'] ?? 'now' ) ) );
         $distance_km = number_format( ( $run['distance'] ?? 0 ) / 1000, 2 );
         $duration_m  = round( ( $run['duration'] ?? 0 ) / 60 );
-
-        // New metrics
-        $pace      = esc_html( grr_format_pace( $run['averageSpeed'] ?? 0 ) );
-        $avg_hr    = ! empty( $run['averageHR'] ) ? round( $run['averageHR'] ) . ' bpm' : 'N/A';
-        $elevation = isset( $run['elevationGain'] ) ? round( $run['elevationGain'] ) . ' m' : '0 m';
+        $pace        = esc_html( grr_format_pace( $run['averageSpeed'] ?? 0 ) );
+        $avg_hr      = ! empty( $run['averageHR'] ) ? round( $run['averageHR'] ) . ' bpm' : 'N/A';
+        $elevation   = isset( $run['elevationGain'] ) ? round( $run['elevationGain'] ) . ' m' : '0 m';
 
         printf(
             '<li><strong>%s</strong> (%s)<br>Distance: %s km &bull; Time: %d min &bull; Pace: %s &bull; Avg HR: %s &bull; Elev Gain: +%s</li>',
