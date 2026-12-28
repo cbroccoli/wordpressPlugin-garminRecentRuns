@@ -179,58 +179,68 @@ add_action( 'wp_enqueue_scripts', function() {
     $css = '
         .grr-cards-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(182px, 210px));
-            gap: 1rem;
-            margin: 1.5rem 0;
+            grid-template-columns: repeat(auto-fill, minmax(182px, 210px));
+            gap: 0.75rem;
+            margin: 1rem 0;
         }
         .grr-card {
             background: #ffffff;
             border: 1px solid #e2e8f0;
-            border-top: 4px solid #007cc3;
-            border-radius: 8px;
-            padding: 1.25rem;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
+            border-top: 3px solid #007cc3;
+            border-radius: 6px;
+            padding: 0.6rem 0.75rem;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
             transition: transform 0.15s ease, box-shadow 0.15s ease;
         }
         .grr-card:hover {
             transform: translateY(-2px);
-            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.08);
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.08);
         }
         .grr-card-header {
-            margin-bottom: 1rem;
-            padding-bottom: 0.75rem;
+            margin-bottom: 0.45rem;
+            padding-bottom: 0.35rem;
             border-bottom: 1px solid #f1f5f9;
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 0.4rem;
         }
         .grr-card-title {
-            margin: 0 0 0.25rem 0;
-            font-size: 1.05rem;
+            margin: 0;
+            font-size: 0.85rem;
             font-weight: 700;
             color: #0f172a;
+            //white-space: nowrap;
+            //overflow: hidden;
+            //text-overflow: ellipsis;
         }
         .grr-card-date {
-            font-size: 0.85rem;
+            font-size: 0.7rem;
             color: #64748b;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
         .grr-metrics-grid {
             display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 0.85rem;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 0.35rem 0.4rem;
         }
         .grr-metric-item {
             display: flex;
             flex-direction: column;
         }
         .grr-metric-label {
-            font-size: 0.72rem;
+            font-size: 0.6rem;
             text-transform: uppercase;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.03em;
             color: #64748b;
-            margin-bottom: 0.15rem;
+            line-height: 1.1;
         }
         .grr-metric-value {
-            font-size: 0.98rem;
+            font-size: 0.78rem;
             font-weight: 600;
             color: #1e293b;
+            line-height: 1.2;
         }
     ';
 
