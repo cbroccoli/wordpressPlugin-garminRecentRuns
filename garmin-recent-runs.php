@@ -87,7 +87,6 @@ function grr_fetch_last_five_runs() {
         return $token;
     }
 
-    // Fetch last 25 activities so we still get 5 runs even if you logged other sports
     $url = 'https://garmin.com';
     $response = wp_remote_get( $url, [
         'headers' => [
@@ -122,6 +121,24 @@ function grr_fetch_last_five_runs() {
     return $runs;
 }
 
+// Helper: Convert speed (meters/second) to formatted pace (mm:ss /km)
+function grr_format_pace( $speed_mps ) {
+    if ( empty( $speed_mps ) || $speed_mps <= 0 ) {
+        return 'N/A';
+    }
+    $seconds_per_km = 1000 / $speed_mps;
+    $minutes        = floor( $seconds_per_km / 60 );
+    $seconds        = round( fmod( $seconds_per_km, 60 ) );
+
+    // Handle edge case where seconds round up to 60 (e.g., 4:60 -> 5:00)
+    if ( $seconds === 60.0 ) {
+        $minutes++;
+        $seconds = 0;
+    }
+
+    return sprintf( '%d:%02d /km', $minutes, $seconds );
+}
+
 // 4. Register the [garmin_runs] shortcode
 add_shortcode( 'garmin_runs', function() {
     $runs = grr_fetch_last_five_runs();
@@ -142,12 +159,20 @@ add_shortcode( 'garmin_runs', function() {
         $distance_km = number_format( ( $run['distance'] ?? 0 ) / 1000, 2 );
         $duration_m  = round( ( $run['duration'] ?? 0 ) / 60 );
 
+        // New metrics
+        $pace      = esc_html( grr_format_pace( $run['averageSpeed'] ?? 0 ) );
+        $avg_hr    = ! empty( $run['averageHR'] ) ? round( $run['averageHR'] ) . ' bpm' : 'N/A';
+        $elevation = isset( $run['elevationGain'] ) ? round( $run['elevationGain'] ) . ' m' : '0 m';
+
         printf(
-            '<li><strong>%s</strong> (%s) &mdash; %s km in %d min</li>',
+            '<li><strong>%s</strong> (%s)<br>Distance: %s km &bull; Time: %d min &bull; Pace: %s &bull; Avg HR: %s &bull; Elev Gain: +%s</li>',
             $name,
             $date,
             $distance_km,
-            $duration_m
+            $duration_m,
+            $pace,
+            esc_html( $avg_hr ),
+            esc_html( $elevation )
         );
     }
     echo '</ul>';
