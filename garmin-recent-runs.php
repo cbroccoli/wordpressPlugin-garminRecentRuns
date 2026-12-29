@@ -1,9 +1,9 @@
 <?php
 /**
  * Plugin Name: Garmin Recent Runs
- * Description: Displays your last 5 runs from the Garmin Connect Personal API via the [garmin_runs] shortcode.
- * Version: 1.2
- * Author: Chris Broccoli (with Google AI's help)
+ * Description: Displays your last 5 runs from the Garmin Connect Personal API as cards via [garmin_runs].
+ * Version: 1.5
+ * Author: Chris Broccoli with help from Google's AI
  */
 
 if ( ! defined( 'ABSPATH' ) ) {

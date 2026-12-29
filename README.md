@@ -23,4 +23,3 @@ Create a new folder in wp-content/plugins/ named garmin-recent-runs, and add a f
 
 - Token Lifecycle: Personal API keys exchange for a Bearer token valid for 24 hours with no refresh token endpoint. The plugin handles this automatically by caching the token for 20 hours and requesting a new one afterward.
 - Key Expiration: Your underlying Personal API key will expire after the duration you selected (30, 90, 180, or 365 days). You will need to generate a new key in Garmin Connect and update the plugin settings when Garmin notifies you.
-- Activity Filtering: Because Garmin's search endpoint returns all recent activities chronologically, the code fetches the last 25 items and filters for activities containing running in their typeKey so non-running workouts (like cycling or strength) don't crowd out your 5 runs.
